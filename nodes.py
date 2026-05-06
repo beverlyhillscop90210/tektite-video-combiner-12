@@ -225,11 +225,9 @@ class TektiteVideoCombiner12:
             return (video_output, stitched_output)
         finally:
             for p in getattr(self, "_runtime_temp_inputs", []):
-                if p and os.path.exists(p):
-                    os.remove(p)
+                self._safe_remove(p)
             for item in temp_items:
-                if os.path.exists(item):
-                    os.remove(item)
+                self._safe_remove(item)
             for d in getattr(self, "_runtime_temp_dirs", []):
                 if d and os.path.isdir(d):
                     shutil.rmtree(d, ignore_errors=True)
@@ -1149,7 +1147,7 @@ class TektiteVideoCombiner12:
             return resolved_output
         finally:
             if concat_list_path and os.path.exists(concat_list_path):
-                os.remove(concat_list_path)
+                self._safe_remove(concat_list_path)
             if os.path.isdir(normalized_dir):
                 shutil.rmtree(normalized_dir, ignore_errors=True)
 
@@ -1257,14 +1255,16 @@ class TektiteVideoCombiner12:
         if not wav_path:
             return video_path
 
-        root, ext = os.path.splitext(video_path)
-        muxed_path = f"{root}_muxed{ext}"
-        overwrite_flag = "-y" if overwrite else "-n"
+        out_dir = os.path.dirname(video_path) or folder_paths.get_output_directory()
+        base_name, ext = os.path.splitext(os.path.basename(video_path))
+        fd, muxed_path = tempfile.mkstemp(prefix=f".{base_name}_mux_", suffix=ext or ".mp4", dir=out_dir)
+        os.close(fd)
+        self._safe_remove(muxed_path)
 
         try:
             cmd = [
                 ffmpeg_path,
-                overwrite_flag,
+                "-y",
                 "-i",
                 video_path,
                 "-i",
@@ -1290,10 +1290,17 @@ class TektiteVideoCombiner12:
             os.replace(muxed_path, video_path)
             return video_path
         finally:
-            if os.path.exists(wav_path):
-                os.remove(wav_path)
-            if os.path.exists(muxed_path):
-                os.remove(muxed_path)
+            self._safe_remove(wav_path)
+            self._safe_remove(muxed_path)
+
+    def _safe_remove(self, path: str) -> None:
+        if not path:
+            return
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError as exc:
+            print(f"[Tektite Video Combiner 12.0] cleanup ignored for {path}: {type(exc).__name__}: {exc}")
 
     def _write_audio_temp_wav(self, audio: Any) -> str:
         if not isinstance(audio, dict):
